@@ -1,184 +1,50 @@
 # CampusCare
 
-**CampusCare - AWS-powered campus issue reporting and tracking platform**
+Serverless campus facility issue reporting and maintenance triage platform built on **Amazon S3**, **Amazon API Gateway**, **AWS Lambda**, **Amazon DynamoDB**, and **AWS IAM**.
 
-CampusCare is a web-based platform that helps students report common campus issues and allows administrators to view and track those reports.
-
-The project focuses on creating a simple workflow:
-
-**Student reports an issue → Issue is stored → Admin views the issue → Admin updates the status**
-
----
-
-## Problem
-
-Campus issues such as Wi-Fi problems, faulty fans, lights, smartboards and power/socket issues are often reported through informal messages or conversations.
-
-This can make it difficult for administrators to keep track of reported problems and for students to know whether an issue is being handled.
-
-CampusCare provides a central platform for reporting and tracking these issues.
+<p>
+  <img src="https://img.shields.io/badge/Hosting-Amazon_S3-569A31?style=flat-square&logo=amazons3&logoColor=white" alt="Amazon S3" />
+  <img src="https://img.shields.io/badge/API-Amazon_API_Gateway-FF4F8B?style=flat-square&logo=amazonapigateway&logoColor=white" alt="API Gateway" />
+  <img src="https://img.shields.io/badge/Compute-AWS_Lambda-FF9900?style=flat-square&logo=awslambda&logoColor=white" alt="AWS Lambda" />
+  <img src="https://img.shields.io/badge/Database-Amazon_DynamoDB-4053D6?style=flat-square&logo=amazondynamodb&logoColor=white" alt="DynamoDB" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square" alt="MIT License" /></a>
+</p>
 
 ---
 
-## Solution
+## Problem & Workflow
 
-CampusCare provides two interfaces:
+Campus infrastructure faults (Wi-Fi outages, broken fans, lighting, smartboards, power sockets) are frequently reported through informal chats, leaving students without visibility and maintenance teams without centralized triage.
 
-### Student
-
-Students can:
-
-* Enter their name and email
-* Select an issue category
-* Enter the building and room
-* Describe the problem
-* Submit a campus issue
-
-### Admin
-
-Administrators can:
-
-* View reported issues
-* View issue details
-* Filter issues by status
-* Update issue status
-* Add a message for the student
-* View total, pending, in-progress and cleared issues
-
----
-
-## Issue Status Flow
+CampusCare replaces ad-hoc messages with a structured two-portal lifecycle:
 
 ```text
-Pending → In Progress → Cleared
+Pending  ──▶  In Progress  ──▶  Cleared
 ```
 
-When a student submits an issue, it is stored in the backend.
-
-The administrator can then view the issue and update its status as work progresses.
+- **Student Portal (`student.html`, `student.js`):** Captures categorized issue reports (location, building, room, description), dispatches `POST` requests to API Gateway, caches client-side submission history in `localStorage`, and renders XSS-escaped report cards.
+- **Admin Triage Portal (`admin.html`, `admin.js`):** Fetches persisted issues from DynamoDB via API Gateway (`GET`), computes live status summary counters (`Total`, `Pending`, `In Progress`, `Cleared`), filters by status, and persists status transitions + admin remarks via `PUT`.
 
 ---
 
-## AWS Architecture
+## Serverless AWS Architecture
 
-The application uses the following AWS services:
-
-* **Amazon S3** – Hosts the Student and Admin frontend pages
-* **Amazon API Gateway** – Provides the HTTP API endpoint
-* **AWS Lambda** – Handles backend logic
-* **Amazon DynamoDB** – Stores campus issue data
-* **AWS IAM** – Controls permissions for Lambda to access DynamoDB
-
-### Architecture Flow
-
-```text
-Student / Admin
-       |
-       v
-Amazon S3
-  Frontend
-       |
-       v
-Amazon API Gateway
-       |
-       v
-AWS Lambda
-       |
-       v
-Amazon DynamoDB
+```mermaid
+flowchart LR
+    Student["Student Portal<br/>(Amazon S3 Static Hosting)"] -- "POST /CampusCareIssueHandler" --> APIGW["Amazon API Gateway<br/>(CORS + REST Routing)"]
+    Admin["Admin Dashboard<br/>(Amazon S3 Static Hosting)"] -- "GET & PUT /CampusCareIssueHandler" --> APIGW
+    APIGW -- "Invoke Event" --> Lambda["AWS Lambda<br/>(CampusCareIssueHandler)"]
+    IAM["AWS IAM<br/>Execution Role"] -. "Scoped Read/Write Policy" .-> Lambda
+    Lambda -- "PutItem / Scan / UpdateItem" --> DDB[("Amazon DynamoDB<br/>Issues Table")]
 ```
 
-The browser frontend communicates with the backend through API Gateway.
+### API Contract (`CampusCareIssueHandler`)
 
-Lambda processes the request and performs the required operation on the DynamoDB table.
-
----
-
-## How the Application Works
-
-### 1. Student submits an issue
-
-The student enters the issue details through the Student page.
-
-The frontend sends the information to the API endpoint.
-
-### 2. API Gateway receives the request
-
-Amazon API Gateway provides the endpoint used by the frontend to communicate with the backend.
-
-### 3. Lambda processes the request
-
-AWS Lambda handles the backend operation.
-
-For a new issue, Lambda generates an issue ID and stores the report in DynamoDB.
-
-### 4. DynamoDB stores the issue
-
-The issue information includes details such as:
-
-* Issue ID
-* Student name
-* Student email
-* Category
-* Building
-* Room
-* Description
-* Status
-* Admin message
-* Timestamp
-
-### 5. Admin views and updates the issue
-
-The Admin dashboard retrieves the stored issues through the API.
-
-The administrator can update the status and add an admin message.
-
----
-
-## AWS Permissions
-
-AWS IAM is used to control access between the Lambda function and DynamoDB.
-
-The Lambda execution role has the required DynamoDB permissions for the operations used by CampusCare.
-
-This helped us understand that AWS services need the correct permissions before they can communicate with each other.
-
----
-
-## CORS Configuration
-
-Because the CampusCare frontend runs in a browser and communicates with an API hosted through API Gateway, CORS configuration was required.
-
-We configured the API to allow the frontend to make the required requests to the backend.
-
-Working through the CORS issue was an important part of debugging the application.
-
----
-
-## Technology Stack
-
-### Frontend
-
-* HTML
-* CSS
-* JavaScript
-
-### Backend
-
-* AWS Lambda
-* Amazon API Gateway
-
-### Database
-
-* Amazon DynamoDB
-
-### Hosting
-
-* Amazon S3
-
-### Access Management
-
-* AWS IAM
+| Method | Caller | Purpose |
+|---|---|---|
+| `POST` | `student.js` (`submitIssue`) | Submits a new campus issue (`studentName`, `studentEmail`, `category`, `building`, `room`, `description`) |
+| `GET` | `admin.js` (`loadReports`) | Retrieves all persisted issues (`data.issues`) for dashboard triage and metrics |
+| `PUT` | `admin.js` (`saveUpdate`) | Updates `status` (`Pending` / `In Progress` / `Cleared`) and `adminMessage` by `issueId` |
 
 ---
 
@@ -186,116 +52,43 @@ Working through the CORS issue was an important part of debugging the applicatio
 
 ```text
 CampusCare/
-│
-├── student.html
-├── student.js
-├── admin.html
-├── admin.js
+├── student.html      # Student issue reporting portal UI
+├── student.js        # Form validation, POST dispatch, XSS escaping & local history
+├── admin.html        # Admin triage dashboard UI & status update modal
+├── admin.js          # Issue loading (GET), filtering, metrics & status updates (PUT)
+├── .gitignore
+├── LICENSE           # MIT License
 └── README.md
 ```
 
 ---
 
-## Deployment
+## Running Locally
 
-The frontend is deployed using Amazon S3 static website hosting.
+Because `student.html` and `admin.html` are static frontend portals backed by Amazon API Gateway, open either file directly or serve the folder via a lightweight static server:
 
-The backend is connected through Amazon API Gateway and AWS Lambda.
+```bash
+# Using Python's built-in HTTP server
+python -m http.server 8080
+```
 
-Issue data is stored in Amazon DynamoDB.
+Then visit:
+- Student Portal: `http://localhost:8080/student.html`
+- Admin Portal: `http://localhost:8080/admin.html`
 
-The deployed architecture allows us to test the complete flow outside our local development environment.
-
----
-
-## Testing
-
-We tested the main application flow by:
-
-1. Submitting an issue from the Student page.
-2. Sending the request through API Gateway.
-3. Processing the request with Lambda.
-4. Storing the issue in DynamoDB.
-5. Retrieving the issue in the Admin dashboard.
-6. Updating the issue status through the backend API.
-
-We also debugged browser-to-API communication and AWS IAM permissions during development.
+> **Note:** Live `GET`/`POST`/`PUT` persistence depends on the deployed AWS API Gateway + Lambda + DynamoDB stack (`ap-south-1`) and configured CORS headers.
 
 ---
 
-## AI Tools Used
+## Team & Attribution
 
-We used **ChatGPT** as an AI coding assistant during development for code
-guidance, debugging, understanding AWS services and configuration, and
-improving parts of the implementation.
-
-The team reviewed, tested, modified, and integrated the suggestions while
-building and deploying CampusCare.
+- **Team:** CloudPulse · Ship It Track
+- **Author:** Chandrika A Ganiger
 
 ---
 
-## What We Learned
+## Future Roadmap
 
-Building CampusCare helped us understand how multiple cloud services work together to create a working application.
-
-We learned about:
-
-* Hosting a frontend using Amazon S3
-* Creating API endpoints with Amazon API Gateway
-* Running backend logic using AWS Lambda
-* Storing application data in Amazon DynamoDB
-* Managing service permissions using AWS IAM
-* Configuring CORS for browser-to-API communication
-* Debugging issues across multiple cloud services
-* Connecting a local frontend prototype to a deployed cloud backend
-
-The biggest learning was understanding that cloud development is not only about writing application code. Configuration, permissions, APIs and communication between services are also important parts of building a working system.
-
----
-
-## Future Improvements
-
-The current version focuses on the core issue reporting and tracking workflow.
-
-Possible future improvements include:
-
-* Student authentication
-* Image uploads with issue reports
-* Better notification support
-* Automatic issue categorization
-* Duplicate or recurring issue detection
-* Priority detection for urgent campus problems
-* AI-assisted analysis of submitted reports
-
-These are planned improvements and are not part of the current implementation.
-
----
-
-## Team
-
-**Team:** CloudPulse
-
-**Project:** CampusCare
-
-**Track:** Ship It
-
----
-
-## Repository
-
-GitHub:
-https://github.com/Chandrika-Ganiger/CampusCare
-
----
-
-## Project Summary
-
-CampusCare started as a simple frontend prototype and was connected to AWS to create a working cloud-based application.
-
-The final architecture uses:
-
-**Amazon S3 → API Gateway → AWS Lambda → Amazon DynamoDB**
-
-with **AWS IAM** managing the required permissions.
-
-Our goal was not to build a large system, but to take a real campus problem, build a working solution and learn how AWS services can be connected to deploy it.
+- Cognito / campus SSO authentication for student and admin portals
+- S3 presigned URL image attachments on issue reports
+- Automated duplicate issue detection and priority routing
